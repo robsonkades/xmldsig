@@ -16,8 +16,6 @@
 
 package io.github.robsonkades.xmldsig;
 
-import org.jspecify.annotations.Nullable;
-
 import java.security.GeneralSecurityException;
 import java.security.Key;
 import java.security.KeyStore;
@@ -31,26 +29,31 @@ import java.util.Enumeration;
 import java.util.List;
 import java.util.Objects;
 
+import org.jspecify.annotations.Nullable;
+
 /**
- * Immutable signing material: a private key plus its X.509 certificate chain.
+ * Holds a signing key and its X.509 certificate chain in leaf-first order.
+ * The constructor takes an immutable snapshot of the list and retains the supplied
+ * key and certificate objects. The caller is responsible for supplying a matching pair.
  *
- * <p>Loading a credential from a {@link KeyStore} is expensive (PKCS#12 key decryption). Load it
- * <b>once</b> at startup and share the resulting {@code SigningCredential}/{@link XmlSigner} as a
- * singleton; never load per request. For multi-tenant deployments, cache one credential per
- * certificate, evicting before the certificate's {@code notAfter}.
+ * <p>Loading a key from a PKCS#12 store may require decryption. Load it once and reuse
+ * the resulting {@link XmlSigner} for documents signed with the same certificate.
+ * The signer embeds only the {@linkplain #leafCertificate() leaf certificate}.
  *
- * <p>The {@link #certificateChain()} list is immutable — callers cannot corrupt shared state.
- *
- * @param privateKey       the signing key (A1: software key; A3: PKCS#11 handle)
- * @param certificateChain the certificate chain, leaf first; never empty
- * @param alias            the keystore alias the material was loaded from (may be {@code null})
+ * @param privateKey       signing key, which may be a handle supplied by a PKCS#11 provider
+ * @param certificateChain nonempty certificate chain with the signing certificate first
+ * @param alias            source keystore alias, or {@code null} if unknown
  */
 public record SigningCredential(PrivateKey privateKey, List<X509Certificate> certificateChain, @Nullable String alias) {
 
     /**
-     * Validates the components and defensively copies the certificate chain.
+     * Takes a snapshot of the certificate list, preserving its order.
      *
-     * @throws CredentialException if {@code certificateChain} is empty
+     * @param privateKey       the signing key
+     * @param certificateChain the leaf certificate followed by any issuing certificates
+     * @param alias            keystore alias, or {@code null} if unavailable
+     * @throws NullPointerException if the key, list or any list element is {@code null}
+     * @throws CredentialException if the list is empty
      */
     public SigningCredential {
         Objects.requireNonNull(privateKey, "privateKey must not be null");
@@ -73,10 +76,9 @@ public record SigningCredential(PrivateKey privateKey, List<X509Certificate> cer
     /**
      * Best-effort detection of a hardware-backed key (A3 token/HSM via PKCS#11).
      *
-     * <p>Software RSA keys (A1) expose CRT parameters; PKCS#11 handles do not. Hardware tokens
-     * serialize signing operations — a smartcard performs ~10-20 signatures/second regardless of
-     * concurrency. Under high load, route A3 signing through a dedicated bounded executor instead
-     * of letting requests pile up on the PKCS#11 provider lock.
+     * <p>This heuristic only checks whether the key exposes RSA CRT parameters. A software
+     * provider can also hide them. Size any concurrency limit using the actual provider and
+     * token. A single-session token may serialize signing calls.
      *
      * @return {@code true} if the private key looks hardware-backed (no RSA CRT parameters)
      */
@@ -85,28 +87,34 @@ public record SigningCredential(PrivateKey privateKey, List<X509Certificate> cer
     }
 
     /**
-     * Creates a credential from the first private-key entry in the keystore.
+     * Loads the first key entry in the keystore's enumeration order.
+     * The selected entry must contain a private key and an X.509 certificate.
+     * If it does not, loading fails without trying later entries. To select a particular
+     * certificate, use {@link #fromKeyStore(KeyStore, char[], String)}.
      *
-     * <p>The caller owns {@code keyPassword} and should zero it after use. Prefer this overload
-     * over String-based passwords: a password that ever lived in a {@code String} cannot be
-     * scrubbed from the heap.
-     *
-     * @param keyStore    the loaded keystore to read from; must not be {@code null}
-     * @param keyPassword the password protecting the private-key entry
-     * @return the credential for the first private-key entry
+     * @param keyStore    the loaded keystore
+     * @param keyPassword password protecting the key entry, owned by the caller
+     * @return the signing material and the selected alias
+     * @throws CredentialException if the store is {@code null}, contains no key entries
+     *         or the selected entry cannot supply the required material
      */
     public static SigningCredential fromKeyStore(KeyStore keyStore, char[] keyPassword) {
         return fromKeyStore(keyStore, keyPassword, null);
     }
 
     /**
-     * Creates a credential from the given keystore alias (or the first key entry when
-     * {@code alias} is {@code null} or blank).
+     * Loads a private key and its X.509 certificates from a keystore.
+     * A missing or blank alias selects the first key entry in enumeration order.
+     * When the store supplies no chain, the entry's single X.509 certificate suffices.
      *
-     * @param keyStore    the loaded keystore to read from; must not be {@code null}
-     * @param keyPassword the password protecting the private-key entry
-     * @param alias       the entry to load, or {@code null}/blank for the first key entry
-     * @return the credential for the resolved alias
+     * <p>The caller retains ownership of {@code keyPassword} and can clear the array after use.
+     *
+     * @param keyStore    the loaded keystore
+     * @param keyPassword password protecting the private key
+     * @param alias       alias to use, or {@code null} or blank for automatic selection
+     * @return the credential with the resolved alias
+     * @throws CredentialException if the store is {@code null}, the alias cannot be resolved,
+     *         the key cannot be recovered or the entry lacks a private key or X.509 certificate
      */
     public static SigningCredential fromKeyStore(KeyStore keyStore, char[] keyPassword, @Nullable String alias) {
         if (keyStore == null) {
@@ -128,6 +136,15 @@ public record SigningCredential(PrivateKey privateKey, List<X509Certificate> cer
         }
     }
 
+    /**
+     * Resolves an explicit alias or selects the first entry classified as a key by the store.
+     *
+     * @param keyStore loaded store to query
+     * @param alias    requested alias, or {@code null} or blank to use the first key entry
+     * @return the alias to use for both key and certificate lookup
+     * @throws KeyStoreException if the keystore cannot be queried
+     * @throws CredentialException if the requested alias is missing or no key entry is available
+     */
     private static String resolveAlias(KeyStore keyStore, @Nullable String alias) throws KeyStoreException {
         if (alias != null && !alias.isBlank()) {
             if (!keyStore.containsAlias(alias)) {
@@ -145,7 +162,19 @@ public record SigningCredential(PrivateKey privateKey, List<X509Certificate> cer
         throw new CredentialException("No key entries found in keystore");
     }
 
-    private static List<X509Certificate> certificateChainForAlias(KeyStore keyStore, String alias) throws KeyStoreException {
+    /**
+     * Collects the X.509 entries in provider order. A missing or empty chain triggers
+     * a lookup of the single certificate associated with the alias.
+     *
+     * @param keyStore loaded store holding the signing material
+     * @param alias    resolved key alias
+     * @return an immutable list, empty when no X.509 certificate was found
+     * @throws KeyStoreException if the store cannot supply the chain or certificate
+     */
+    private static List<X509Certificate> certificateChainForAlias(
+            KeyStore keyStore,
+            String alias
+    ) throws KeyStoreException {
         Certificate[] chain = keyStore.getCertificateChain(alias);
         if (chain == null || chain.length == 0) {
             Certificate single = keyStore.getCertificate(alias);

@@ -17,6 +17,11 @@
 // Not compiled by javac: injected into the jar by moditect during `package`. Keeping the
 // descriptor out of src/main/java lets IDEs and Surefire run the whitebox tests on the
 // classpath, avoiding the JPMS test-patching friction entirely.
+/**
+ * Provides XML signing and integrity verification for Brazilian fiscal documents.
+ * The exported package contains the signing credentials, DOM customization hooks,
+ * operation limits and verification results.
+ */
 module io.github.robsonkades.xmldsig {
     requires java.xml;
     requires java.xml.crypto;

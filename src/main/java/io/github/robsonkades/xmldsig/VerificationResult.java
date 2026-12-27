@@ -17,22 +17,35 @@
 package io.github.robsonkades.xmldsig;
 
 /**
- * Outcome of an XML signature integrity check.
+ * Reports the outcome of {@link XmlSigner#verifyIntegrity(byte[])}.
  *
- * <p>See {@link XmlSigner#verifyIntegrity(byte[])} for the exact semantics — in particular,
- * a valid result does <b>not</b> establish trust in the signer's certificate.
+ * <p>Use {@link #valid()} for control flow. A successful check confirms that the signature
+ * meets the structural policy and verifies with the embedded key. Certificate trust and
+ * the contents of unrelated elements are outside the scope of this check.
  *
- * @param valid  whether the signature is structurally acceptable and cryptographically consistent
- * @param detail human-readable reason when invalid; {@code "OK"} when valid
+ * @param valid  whether the signature satisfies the policy and verifies cryptographically
+ * @param detail {@code "OK"} on success or a human-readable reason for rejection
  */
 public record VerificationResult(boolean valid, String detail) {
 
+    /** Shared result for checks that pass both policy and signature validation. */
     private static final VerificationResult OK = new VerificationResult(true, "OK");
 
+    /**
+     * Returns the successful outcome without allocating a result for each document.
+     *
+     * @return the shared success result
+     */
     static VerificationResult ok() {
         return OK;
     }
 
+    /**
+     * Records why verification rejected a document.
+     *
+     * @param detail explanation of the failed check
+     * @return an invalid result carrying the supplied detail
+     */
     static VerificationResult invalid(String detail) {
         return new VerificationResult(false, detail);
     }

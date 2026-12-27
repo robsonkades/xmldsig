@@ -1,135 +1,115 @@
+<div align="center">
+
 # xmldsig
 
-[![Maven Central](https://img.shields.io/maven-central/v/io.github.robsonkades/xmldsig.svg)](https://central.sonatype.com/artifact/io.github.robsonkades/xmldsig)
-[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+**Sign Brazilian fiscal XML in Java and verify the integrity of the signed element.**
 
-High-performance [XML Digital Signature](https://www.w3.org/TR/xmldsig-core/) library for Brazilian
-fiscal documents (NF-e, NFC-e, CT-e, MDF-e, ...).
+[![Java 25+](https://img.shields.io/badge/Java-25%2B-1f5e86?style=flat-square)](pom.xml)
+[![Maven](https://img.shields.io/badge/Maven-3.9%2B-9b3154?style=flat-square)](CONTRIBUTING.md)
+[![Apache License 2.0](https://img.shields.io/badge/License-Apache_2.0-28785c?style=flat-square)](LICENSE)
 
-The signer is immutable and thread-safe: create one instance per certificate at startup and share
-it. Everything derivable from the certificate (`KeyInfo`, algorithm objects) is pre-computed once,
-and DOM parsing/serialization avoids the per-call `TransformerFactory` pipeline.
+[Português do Brasil](README.pt-BR.md) · [Quick start](#quick-start) · [Integration guide](docs/USAGE.md) · [Benchmarks](benchmarks/README.md) · [Contributing](CONTRIBUTING.md)
 
-The test suite exercises signing and verification against NF-e, NFC-e, CT-e, MDF-e, NFS-e
-(national model) and NF-e event layouts.
+</div>
 
-## Requirements
+Load a certificate once and share a thread-safe `XmlSigner` across requests. Sign bytes, text
+or streams, optionally changing the parsed DOM before signing. Verification works independently
+of the signer and reads the certificate embedded in the XML.
 
-- Java 25 or newer
-- [Apache Santuario (`xmlsec`)](https://santuario.apache.org/) 4.0.4 (pulled in transitively)
+```java
+XmlSigner signer = XmlSigner.of(credential);
+byte[] signed = signer.sign(xmlBytes);
+VerificationResult result = XmlSigner.verifyIntegrity(signed);
+```
 
-The published jar is a full JPMS module named `io.github.robsonkades.xmldsig`. On the classpath it
-works as a regular jar.
+## Quick start
 
-## Installation
+With JDK 25 and Maven 3.9+, run the [fiscal document tests](src/test/java/io/github/robsonkades/xmldsig/FiscalDocumentSigningTest.java)
+from the repository root. They use a disposable PKCS#12 file and six small XML samples.
+
+```sh
+mvn -Dtest=FiscalDocumentSigningTest test
+```
+
+To use this checkout in another application, install the snapshot in your local Maven repository.
+You can also [consume a published snapshot](RELEASING.md#development-snapshots) from Central Portal.
+
+```sh
+mvn install
+```
+
+Add the matching dependency to the application's `pom.xml`.
 
 ```xml
 <dependency>
   <groupId>io.github.robsonkades</groupId>
   <artifactId>xmldsig</artifactId>
-  <version>1.0.0</version>
+  <version>1.0.0-SNAPSHOT</version>
 </dependency>
 ```
 
-## Usage
+## Sign and verify
 
-### Signing
-
-Load the signing material once, then reuse the signer on the hot path:
-
-```java
-KeyStore keyStore = KeyStore.getInstance("PKCS12");
-try (InputStream in = Files.newInputStream(Path.of("certificate.pfx"))) {
-    keyStore.load(in, password);
-}
-
-SigningCredential credential = SigningCredential.fromKeyStore(keyStore, password);
-XmlSigner signer = XmlSigner.of(credential);   // once, at startup — thread-safe, share it
-
-byte[] signed = signer.sign(xmlBytes);         // hot path
-```
-
-Prefer the `byte[]` / stream overloads; the `String` overloads pay two extra full UTF-8
-conversions. For servers, the stream overload writes the signed document straight to the
-response — the most memory-efficient variant:
+The example uses `java.security.KeyStore` and types from `io.github.robsonkades.xmldsig`.
+Supply a `Path` to your PKCS#12 file, the store and key passwords as `char[]`, and the XML as
+a `byte[]`. See the [runnable example](docs/USAGE.md#run-the-nf-e-example) to try it with the test certificate.
 
 ```java
-signer.sign(inputStream, outputStream);        // streams are flushed, never closed
-```
+// At startup, once per certificate
+KeyStore store = KeyStore.getInstance(pfxPath.toFile(), storePassword);
+SigningCredential credential = SigningCredential.fromKeyStore(store, keyPassword);
+XmlSigner signer = XmlSigner.of(credential);
 
-### Document structure
-
-The signature targets the first element (in document order) carrying an `Id` attribute, and the
-`Signature` element is appended to the document root, becoming the signed element's sibling. This
-matches the SEFAZ layouts (NF-e/NFC-e/CT-e/MDF-e and their events) and the national NFS-e model.
-
-A layout that nests the `Id` element deeper (such as the ABRASF municipal NFS-e) still signs, but
-`verifyIntegrity` then rejects it as a possible signature-wrapping attack.
-
-### Customizing the document before signing
-
-`DocumentCustomizer` mutates the parsed DOM in place, sharing a single parse with the signing step —
-never customize and sign in separate passes. Customizers compose with `andThen`:
-
-```java
-DocumentCustomizer customizer = XmlMinify.minify();   // drop structural whitespace and comments
-byte[] signed = signer.sign(xmlBytes, customizer);
-```
-
-### Verifying integrity
-
-```java
-VerificationResult result = XmlSigner.verifyIntegrity(signedXml);
+// For each document
+byte[] signed = signer.sign(xmlBytes);
+VerificationResult result = XmlSigner.verifyIntegrity(signed);
 if (!result.valid()) {
     throw new IllegalStateException(result.detail());
 }
 ```
 
-A valid result means the signature is structurally acceptable (exactly one `Signature`,
-whitelisted algorithms and transforms, a unique `Id` resolving to a sibling of the signature —
-mitigating signature-wrapping attacks) and cryptographically consistent. It does **not** establish
-trust in the signer's certificate — that comes from the ICP-Brasil chain and SEFAZ-side
-validation.
+> [!IMPORTANT]
+> A valid result checks the signature with the embedded key. Your application must establish
+> certificate trust separately and use the data covered by the reference. Other fields can
+> sit outside the signed element.
 
-### Error handling
+## What gets signed?
 
-All failures surface as unchecked exceptions: `CredentialException` when signing material cannot
-be loaded (missing keystore alias, wrong password, no private key), and `XmlSignatureException`
-for everything else (malformed XML, document without an `Id` attribute, signing or verification
-errors). An invalid signature is **not** an exception — `verifyIntegrity` reports it through
-`VerificationResult`.
+The signer selects the **first element with an `Id` attribute** after customization. It appends
+`Signature` to the root. For a round trip, place the target directly under the root and give
+it a unique, nonblank `Id`. This simplified NF-e shows where the reference points.
 
-### Hardware keys (A3)
-
-Software keys (A1) sign concurrently. Hardware tokens (A3 via PKCS#11) serialize signing
-operations — a smartcard performs ~10–20 signatures/second regardless of concurrency. Use
-`SigningCredential.isLikelyHardwareKey()` to detect them and route signing through a dedicated
-bounded executor under high load.
-
-## Algorithms
-
-RSA-SHA1 with SHA-1 digests, as fixed by the SEFAZ signature schema
-(`xmldsig-core-schema_v1.01.xsd`) for NF-e/CT-e/MDF-e. SHA-1 is cryptographically weak, but the
-algorithm is mandated by the fiscal layout; trust is established by the certificate chain and
-SEFAZ-side validation, not by the digest strength.
-
-## Initialization note
-
-Apache Santuario reads `org.apache.xml.security.ignoreLineBreaks` once, at class initialization.
-`XmlSigner` sets it and fails fast if another library initialized Santuario first. In that case add
-`-Dorg.apache.xml.security.ignoreLineBreaks=true` to the JVM arguments.
-
-## Benchmarks
-
-JMH benchmarks live in [`benchmarks/`](benchmarks) as a standalone project (never published):
-
-```
-mvn install                  # install the library snapshot first
-cd benchmarks
-mvn package
-java -jar target/benchmarks.jar
+```xml
+<NFe xmlns="http://www.portalfiscal.inf.br/nfe">
+  <infNFe Id="NFe123">…</infNFe>
+  <Signature xmlns="http://www.w3.org/2000/09/xmldsig#">
+    <SignedInfo>…<Reference URI="#NFe123">…</Reference></SignedInfo>
+    …
+  </Signature>
+</NFe>
 ```
 
-## License
+| Tested layout | Signed element | Sample XML |
+| --- | --- | --- |
+| NF-e and NFC-e | `infNFe` | [Model 55](src/test/resources/fiscal/nfe.xml) · [Model 65](src/test/resources/fiscal/nfce.xml) |
+| CT-e | `infCte` | [CT-e](src/test/resources/fiscal/cte.xml) |
+| MDF-e | `infMDFe` | [MDF-e](src/test/resources/fiscal/mdfe.xml) |
+| National NFS-e | `infNFSe` | [NFS-e](src/test/resources/fiscal/nfse.xml) |
+| NF-e event | `infEvento` | [Event](src/test/resources/fiscal/evento-nfe.xml) |
 
-Licensed under the [Apache License, Version 2.0](LICENSE).
+The samples exercise XML structure and signature round trips. Check schema compliance and
+acceptance with the intended fiscal authority separately.
+
+## Integration choices
+
+| If you need to… | Start here |
+| --- | --- |
+| Select a certificate from several entries | [Choose a keystore alias](docs/USAGE.md#choose-a-credential) |
+| Write directly to a response stream | [Compare input and output forms](docs/USAGE.md#choose-an-input-form) |
+| Change the XML before computing the digest | [Compose DOM customizers](docs/USAGE.md#customize-before-signing) |
+| Change the default **8 MiB** input limit or cap concurrent work | [Share limits](docs/USAGE.md#bound-input-and-concurrency) |
+| Check compatibility with the fixed **RSA-SHA1** signing profile | [Review the signature profile](docs/USAGE.md#signature-profile) |
+| Diagnose an invalid result or an exception | [Troubleshoot a call](docs/USAGE.md#troubleshooting) |
+| Use the library on the Java module path | [Configure JPMS](docs/USAGE.md#use-the-module-path) |
+
+[Generate the API reference](CONTRIBUTING.md#generate-javadoc) · [Read the technical analysis in Portuguese](docs/ANALISE_CODEBASE.md)

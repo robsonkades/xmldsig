@@ -19,11 +19,15 @@ package io.github.robsonkades.xmldsig;
 import java.io.Serial;
 
 /**
- * Thrown when signing material cannot be loaded — for example a missing keystore alias, a wrong
- * key password, or a keystore entry without a private key or X.509 certificate chain.
+ * Indicates that a signing credential could not be created, loaded or encoded.
+ * Typical causes include a missing alias, an incorrect key password, an empty certificate
+ * chain or a failure to encode the leaf certificate when creating an {@link XmlSigner}.
+ *
+ * @see SigningCredential#fromKeyStore(java.security.KeyStore, char[], String)
  */
 public final class CredentialException extends RuntimeException {
 
+    /** Serialization identifier for this exception. */
     @Serial
     private static final long serialVersionUID = 3746923476829840508L;
 

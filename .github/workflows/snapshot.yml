@@ -1,0 +1,48 @@
+name: Publish snapshot
+
+on:
+  push:
+    branches: [ master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: xmldsig-snapshots
+
+jobs:
+  snapshot:
+    if: github.ref == 'refs/heads/master' && github.repository == 'robsonkades/xmldsig'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          server-id: central-snapshots
+          server-username-env-var: CENTRAL_USERNAME
+          server-password-env-var: CENTRAL_PASSWORD
+          mvn-server-repository-origins: 'central-snapshots:https://central.sonatype.com'
+
+      - name: Verify the snapshot version and build both projects
+        run: |
+          version=$(python3 -c 'import xml.etree.ElementTree as ET; print(ET.parse("pom.xml").findtext("{*}version"))')
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-SNAPSHOT$ ]]; then
+            echo "::error::Expected a development version ending in -SNAPSHOT."
+            exit 1
+          fi
+          bash ./mvnw -B -ntp -f benchmarks/reactor.xml clean verify
+
+      - name: Publish the library to Central Portal Snapshots
+        env:
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+        run: |
+          : "${CENTRAL_USERNAME:?}" "${CENTRAL_PASSWORD:?}"
+          bash ./mvnw -B -ntp -DskipTests \
+            -DaltSnapshotDeploymentRepository=central-snapshots::https://central.sonatype.com/repository/maven-snapshots/ deploy

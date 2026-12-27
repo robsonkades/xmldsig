@@ -19,13 +19,19 @@ package io.github.robsonkades.xmldsig;
 import java.io.Serial;
 
 /**
- * Thrown for any XML signing, verification or customization failure.
+ * Indicates that XML processing, signing or verification could not complete.
+ * Examples include malformed or oversized input, a missing signing target, I/O failures
+ * and errors reported by the signature provider.
  *
- * <p>Named {@code XmlSignatureException} (not {@code SignatureException}) to avoid
- * accidental import clashes with {@link java.security.SignatureException}.
+ * <p>When verification detects a policy violation or a digest or signature mismatch,
+ * it returns an invalid {@link VerificationResult}. Exceptions thrown by a
+ * {@link DocumentCustomizer} propagate unchanged.
+ *
+ * @see XmlSigner#verifyIntegrity(byte[])
  */
 public final class XmlSignatureException extends RuntimeException {
 
+    /** Serialization identifier for this exception. */
     @Serial
     private static final long serialVersionUID = 4196064448805719012L;
 

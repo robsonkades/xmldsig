@@ -1,0 +1,15 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+    <modelVersion>4.0.0</modelVersion>
+    <groupId>io.github.robsonkades</groupId>
+    <artifactId>xmldsig-benchmark-build</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+    <packaging>pom</packaging>
+    <!-- The aggregator and benchmark module live in the same directory. -->
+    <build>
+        <directory>${project.basedir}/target/reactor</directory>
+    </build>
+    <modules>
+        <module>..</module>
+        <module>pom.xml</module>
+    </modules>
+</project>

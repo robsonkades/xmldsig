@@ -31,6 +31,13 @@ jobs:
           java-version: ${{ matrix.java }}
           cache: maven
 
-      # gpg.skip: artifact signing only happens in the release workflow
-      - name: Build and test
-        run: mvn -B -ntp verify -Dgpg.skip=true
+      - name: Build and test library and benchmarks together
+        run: bash ./mvnw -B -ntp -f benchmarks/reactor.xml clean verify
+
+      - name: Check benchmark classes and exercise all fixtures
+        shell: bash
+        run: |
+          for class in target/classes/io/github/robsonkades/xmldsig/*.class; do
+            unzip -p benchmarks/target/benchmarks.jar "${class#target/classes/}" | cmp - "$class"
+          done
+          java -jar benchmarks/target/benchmarks.jar -f 0 -wi 0 -i 1 -r 50ms -foe true

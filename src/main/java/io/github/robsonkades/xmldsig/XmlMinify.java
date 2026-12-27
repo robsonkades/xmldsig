@@ -21,14 +21,18 @@ import org.w3c.dom.Node;
 import org.w3c.dom.Text;
 
 /**
- * Factory for {@link DocumentCustomizer}s that shrink a document before signing.
+ * Creates {@link DocumentCustomizer} instances that remove structural whitespace before signing.
+ * A whitespace-only text node is removed if its parent has an element child. Leaf text and
+ * CDATA sections survive. The rule also applies to mixed content and ignores {@code xml:space}.
  *
- * <p>Removes whitespace-only text nodes between elements and, optionally, XML comments — both are
- * excluded from inclusive C14N, so minifying never changes signature validity. Compose with other
- * customizers via {@link DocumentCustomizer#andThen(DocumentCustomizer)}.
+ * <p>Whitespace can contribute to the digest. Use minification only when the removed text
+ * is insignificant to the application.
+ *
+ * @see DocumentCustomizer#andThen(DocumentCustomizer)
  */
 public final class XmlMinify {
 
+    /** Restricts use to the static customizer factories. */
     private XmlMinify() {
         // empty constructor
     }
@@ -43,11 +47,14 @@ public final class XmlMinify {
     }
 
     /**
-     * Removes structural whitespace (whitespace-only text nodes with element siblings) and,
-     * optionally, comments.
+     * Removes structural whitespace below the document element and optionally removes
+     * comments in that subtree.
      *
-     * @param removeComments whether to remove XML comments
-     * @return a customizer that removes structural whitespace (and comments when requested)
+     * <p>Passing {@code false} leaves existing comments available to subsequent customizers.
+     * {@link XmlSigner} already skips comments while parsing and omits them during serialization.
+     *
+     * @param removeComments whether to remove comment nodes from the DOM
+     * @return a customizer that applies the selected cleanup in place
      */
     public static DocumentCustomizer minify(boolean removeComments) {
         return document -> {
@@ -58,6 +65,12 @@ public final class XmlMinify {
         };
     }
 
+    /**
+     * Cleans descendants in place, deciding once per parent whether whitespace can be removed.
+     *
+     * @param node           parent whose children are examined
+     * @param removeComments whether to remove comments alongside whitespace
+     */
     private static void cleanSubtree(Node node, boolean removeComments) {
         // Computed once per parent instead of once per text node (was O(n^2)).
         boolean hasElementChild = false;
@@ -90,6 +103,12 @@ public final class XmlMinify {
         }
     }
 
+    /**
+     * Tests text nodes using the XML whitespace range expected from the parser.
+     *
+     * @param s text node value
+     * @return {@code true} for absent or empty text or when every character is at most U+0020
+     */
     private static boolean isWhitespaceOnly(String s) {
         if (s == null || s.isEmpty()) {
             return true;
